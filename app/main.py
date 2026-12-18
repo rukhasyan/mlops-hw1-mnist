@@ -33,7 +33,7 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("kserve-mnist")
 
 SERVER_NAME = "mnist-kserve"
-SERVER_VERSION = os.environ.get("SERVER_VERSION", "1.0.0")
+SERVER_VERSION = os.environ.get("SERVER_VERSION", "2.0.0")
 MAX_BODY_BYTES = 1 << 20  # 1 MiB; a valid request is ~10 KB
 FP32_MAX = 3.4028234663852886e38
 INPUT_SIZE = 784  # 1 * 1 * 28 * 28
