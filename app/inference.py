@@ -1,0 +1,58 @@
+"""ONNX inference backend.
+
+Runs the model with the reference evaluator shipped inside the `onnx`
+package, so the runtime dependency list stays exactly:
+fastapi, uvicorn, onnx (+ its transitive numpy/protobuf).
+"""
+from __future__ import annotations
+
+import os
+import threading
+from pathlib import Path
+
+import numpy as np
+import onnx
+from onnx.reference import ReferenceEvaluator
+
+MODEL_NAME = "mnist-12"
+MODEL_VERSION = "1"
+PLATFORM = "onnx_reference"
+
+_DEFAULT_MODEL_PATH = Path(__file__).resolve().parents[1] / "model" / "mnist-12.onnx"
+MODEL_PATH = Path(os.environ.get("MODEL_PATH", _DEFAULT_MODEL_PATH))
+
+INPUT_NAME = "Input3"
+INPUT_SHAPE = [1, 1, 28, 28]
+INPUT_DATATYPE = "FP32"
+OUTPUT_NAME = "Plus214_Output_0"
+OUTPUT_SHAPE = [1, 10]
+OUTPUT_DATATYPE = "FP32"
+
+MODEL_METADATA = {
+    "name": MODEL_NAME,
+    "versions": [MODEL_VERSION],
+    "platform": PLATFORM,
+    "inputs": [
+        {"name": INPUT_NAME, "datatype": INPUT_DATATYPE, "shape": INPUT_SHAPE}
+    ],
+    "outputs": [
+        {"name": OUTPUT_NAME, "datatype": OUTPUT_DATATYPE, "shape": OUTPUT_SHAPE}
+    ],
+}
+
+
+class ModelRunner:
+    def __init__(self, path: Path = MODEL_PATH) -> None:
+        model = onnx.load(str(path))
+        onnx.checker.check_model(model)
+        self._sess = ReferenceEvaluator(model)
+        self._lock = threading.Lock()
+
+    def run(self, data: list[float]) -> list[float]:
+        x = np.asarray(data, dtype=np.float32).reshape(INPUT_SHAPE)
+        with self._lock:
+            (y,) = self._sess.run(None, {INPUT_NAME: x})
+        return np.asarray(y, dtype=np.float32).reshape(-1).tolist()
+
+
+runner = ModelRunner()
