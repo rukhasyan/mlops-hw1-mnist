@@ -114,7 +114,7 @@ docker run -d --name mnist -p 8080:8080 --cpus 4 mnist-kserve
 ```bash
 python -m venv .venv
 .venv\Scripts\pip install -r requirements.txt -r requirements-dev.txt   # Windows
-.venv\Scripts\pytest -q                                                  # 37 контрактных тестов
+.venv\Scripts\python -m pytest -q                                        # 37 контрактных тестов
 ```
 
 ## CI/CD (GitHub Actions)
