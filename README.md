@@ -114,8 +114,19 @@ docker run -d --name mnist -p 8080:8080 --cpus 4 mnist-kserve
 ```bash
 python -m venv .venv
 .venv\Scripts\pip install -r requirements.txt -r requirements-dev.txt   # Windows
-.venv\Scripts\python -m pytest -q                                        # 37 контрактных тестов
+.venv\Scripts\python -m pytest -q                                        # 52 теста (контракт + env + признаки)
 ```
+
+### Конфигурация через окружение (используется в HW2/Kubernetes)
+
+- `MODEL_NAME` — имя модели в метаданных и путях (по умолчанию `mnist-12`);
+- `MODEL_PATH` — путь к файлу модели (по умолчанию `model/mnist-12.onnx`);
+  если файл ещё не появился (например, Job ещё качает его на PVC), сервис ждёт
+  до `MODEL_LOAD_TIMEOUT` секунд (по умолчанию 180);
+- `SERVER_VERSION` — версия сервера в `GET /v2` (по умолчанию `1.0.0`);
+- `FEATURE_DB_HOST/PORT/NAME/USER/PASSWORD` — подключение к базе признаков
+  Postgres (клиент на stdlib, без новых зависимостей). Запрос с
+  `parameters.feature_id` берёт входной вектор из таблицы `features`.
 
 ## CI/CD (GitHub Actions)
 
@@ -172,7 +183,9 @@ HW1/
 │   └── inference.py       # обёртка над onnx.reference.ReferenceEvaluator
 ├── model/mnist-12.onnx    # модель с HF (26 КБ)
 ├── tests/
-│   ├── test_api.py        # 37 контрактных тестов (pytest + TestClient)
+│   ├── test_api.py        # контрактные тесты (pytest + TestClient)
+│   ├── test_env.py        # MODEL_NAME / SERVER_VERSION / ожидание модели
+│   ├── test_features.py   # слой признаков (live-тесты с Postgres)
 │   └── data/sample_digit.json  # реальная цифра MNIST (метка 7)
 ├── scripts/
 │   ├── download_model.py  # воспроизводимая загрузка модели с HF

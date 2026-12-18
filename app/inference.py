@@ -6,20 +6,26 @@ fastapi, uvicorn, onnx (+ its transitive numpy/protobuf).
 """
 from __future__ import annotations
 
+import logging
 import os
 import threading
+import time
 from pathlib import Path
 
 import numpy as np
 import onnx
 from onnx.reference import ReferenceEvaluator
 
-MODEL_NAME = "mnist-12"
+logger = logging.getLogger("kserve-mnist")
+
+MODEL_NAME = os.environ.get("MODEL_NAME", "mnist-12")
 MODEL_VERSION = "1"
 PLATFORM = "onnx_reference"
 
 _DEFAULT_MODEL_PATH = Path(__file__).resolve().parents[1] / "model" / "mnist-12.onnx"
 MODEL_PATH = Path(os.environ.get("MODEL_PATH", _DEFAULT_MODEL_PATH))
+# The model file may arrive on a PVC after the pod starts (download Job).
+MODEL_LOAD_TIMEOUT = float(os.environ.get("MODEL_LOAD_TIMEOUT", "180"))
 
 INPUT_NAME = "Input3"
 INPUT_SHAPE = [1, 1, 28, 28]
@@ -41,8 +47,21 @@ MODEL_METADATA = {
 }
 
 
+def _wait_for_model(path: Path) -> None:
+    if path.exists():
+        return
+    logger.info("model file %s not found yet; waiting up to %.0fs", path, MODEL_LOAD_TIMEOUT)
+    deadline = time.monotonic() + MODEL_LOAD_TIMEOUT
+    while not path.exists():
+        if time.monotonic() > deadline:
+            raise FileNotFoundError(f"model file {path} did not appear within {MODEL_LOAD_TIMEOUT}s")
+        time.sleep(2)
+    logger.info("model file %s appeared", path)
+
+
 class ModelRunner:
     def __init__(self, path: Path = MODEL_PATH) -> None:
+        _wait_for_model(path)
         model = onnx.load(str(path))
         onnx.checker.check_model(model)
         self._sess = ReferenceEvaluator(model)
