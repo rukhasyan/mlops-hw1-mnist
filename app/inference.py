@@ -19,7 +19,7 @@ from onnx.reference import ReferenceEvaluator
 logger = logging.getLogger("kserve-mnist")
 
 MODEL_NAME = os.environ.get("MODEL_NAME", "mnist-12")
-MODEL_VERSION = os.environ.get("MODEL_VERSION", "1")
+MODEL_VERSION = os.environ.get("MODEL_VERSION", "2")
 PLATFORM = "onnx_reference"
 
 _DEFAULT_MODEL_PATH = Path(__file__).resolve().parents[1] / "model" / "mnist-12.onnx"

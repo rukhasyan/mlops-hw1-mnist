@@ -5,6 +5,7 @@ import math
 import pytest
 from fastapi.testclient import TestClient
 
+from app.inference import MODEL_VERSION
 from app.main import app
 
 client = TestClient(app)
@@ -47,7 +48,7 @@ def test_model_metadata_signature():
     assert r.status_code == 200
     body = r.json()
     assert body["name"] == MODEL
-    assert body["versions"] == ["1"]
+    assert body["versions"] == [MODEL_VERSION]
     assert body["inputs"] == [
         {"name": "Input3", "datatype": "FP32", "shape": [1, 1, 28, 28]}
     ]
@@ -58,8 +59,8 @@ def test_model_metadata_signature():
 
 def test_model_ready_and_versioned():
     assert client.get(f"/v2/models/{MODEL}/ready").status_code == 200
-    assert client.get(f"/v2/models/{MODEL}/versions/1").status_code == 200
-    assert client.get(f"/v2/models/{MODEL}/versions/1/ready").status_code == 200
+    assert client.get(f"/v2/models/{MODEL}/versions/{MODEL_VERSION}").status_code == 200
+    assert client.get(f"/v2/models/{MODEL}/versions/{MODEL_VERSION}/ready").status_code == 200
 
 
 def test_unknown_model_and_version():
@@ -86,7 +87,7 @@ def test_infer_ok():
 
 
 def test_infer_versioned_ok():
-    r = client.post(f"/v2/models/{MODEL}/versions/1/infer", json=valid_payload())
+    r = client.post(f"/v2/models/{MODEL}/versions/{MODEL_VERSION}/infer", json=valid_payload())
     assert r.status_code == 200
 
 
