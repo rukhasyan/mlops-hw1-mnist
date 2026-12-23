@@ -1,68 +1,118 @@
-"""Feature-store tests.
+"""Feature-store (Redis) tests.
 
-Unit tests run everywhere; live tests require a real Postgres and are enabled
-by setting FEATURE_DB_HOST/FEATURE_DB_USER/FEATURE_DB_PASSWORD (see README).
+Unit tests run everywhere with a faked Redis reply; live tests require a real
+Redis and are enabled by setting FEATURE_DB_HOST/FEATURE_DB_PASSWORD.
 """
+import json
 import os
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from app.featuredb import FeatureDBError, parse_vector
-from app.main import app
+import app.featuredb as featuredb
+import app.main as main
+from app.featuredb import FeatureDBError
 
-client = TestClient(app)
+client = TestClient(main.app)
 INFER_URL = "/v2/models/mnist-12/infer"
 
 LIVE = bool(os.environ.get("FEATURE_DB_HOST"))
+SAMPLE = json.loads(
+    (Path(__file__).parent / "data" / "sample_digit.json").read_text(encoding="utf-8")
+)
 
 
-def feature_payload(feature_id="digit-7", **extra):
-    payload = {
+def payload():
+    return {
         "id": "feat-1",
-        "inputs": [{"name": "Input3", "datatype": "FP32", "shape": [1, 1, 28, 28]}],
-        "parameters": {"feature_id": feature_id},
+        "inputs": [
+            {
+                "name": "Input3",
+                "datatype": "FP32",
+                "shape": [1, 1, 28, 28],
+                "data": SAMPLE["data"],
+            }
+        ],
     }
-    payload.update(extra)
-    return payload
 
 
-def test_parse_vector_ok():
-    v = parse_vector("{" + ",".join(["0.5"] * 784) + "}")
-    assert v == [0.5] * 784
+def argmax(resp):
+    data = resp.json()["outputs"][0]["data"]
+    return max(range(10), key=lambda i: data[i])
 
 
-@pytest.mark.parametrize("bad", ["", "[]", "{1,2}", "{" + ",".join(["x"] * 784) + "}"])
-def test_parse_vector_bad(bad):
-    with pytest.raises(FeatureDBError):
-        parse_vector(bad)
+@pytest.fixture
+def store_configured(monkeypatch):
+    monkeypatch.setattr(main.feature_store, "host", "fake-redis")
+    monkeypatch.setattr(main.feature_store, "password", "x")
+    monkeypatch.setattr(main.feature_store, "key", "features")
 
 
-@pytest.mark.parametrize("fid", ["a b", "'; DROP TABLE features;--", "", "x" * 65, 123])
-def test_bad_feature_id_400(fid):
-    r = client.post(INFER_URL, json=feature_payload(fid))
-    assert r.status_code == 400, r.text
+def test_override_changes_prediction(store_configured, monkeypatch):
+    monkeypatch.setattr(featuredb.RedisClient, "get", lambda self, key: None)
+    baseline = client.post(INFER_URL, json=payload())
+    assert baseline.status_code == 200
+    assert argmax(baseline) == SAMPLE["label"]
+    assert "parameters" not in baseline.json()
+
+    monkeypatch.setattr(
+        featuredb.RedisClient, "get", lambda self, key: json.dumps([0.0] * 784)
+    )
+    r = client.post(INFER_URL, json=payload())
+    assert r.status_code == 200
+    assert r.json()["parameters"] == {"feature_source": "redis", "feature_key": "features"}
+    assert r.json()["outputs"][0]["data"] != baseline.json()["outputs"][0]["data"]
 
 
-@pytest.mark.skipif(LIVE, reason="feature store is configured in this run")
-def test_feature_id_without_db_configured_400():
-    r = client.post(INFER_URL, json=feature_payload())
-    assert r.status_code == 400
-    assert "not configured" in r.json()["error"]
+@pytest.mark.parametrize(
+    "value",
+    ["not json", json.dumps([0.0] * 10), json.dumps(["x"] * 784), json.dumps([True] * 784)],
+)
+def test_invalid_value_ignored(store_configured, monkeypatch, value):
+    monkeypatch.setattr(featuredb.RedisClient, "get", lambda self, key: value)
+    r = client.post(INFER_URL, json=payload())
+    assert r.status_code == 200
+    assert argmax(r) == SAMPLE["label"]
+    assert "parameters" not in r.json()
 
 
-@pytest.mark.skipif(not LIVE, reason="live Postgres not configured")
-def test_live_digit7_predicted_7():
-    r = client.post(INFER_URL, json=feature_payload("digit-7"))
-    assert r.status_code == 200, r.text
-    body = r.json()
-    assert body["parameters"]["feature_id"] == "digit-7"
-    assert body["parameters"]["feature_label"] == 7
-    logits = body["outputs"][0]["data"]
-    assert max(range(10), key=lambda i: logits[i]) == 7
+def test_missing_key_ignored(store_configured, monkeypatch):
+    monkeypatch.setattr(featuredb.RedisClient, "get", lambda self, key: None)
+    r = client.post(INFER_URL, json=payload())
+    assert r.status_code == 200
+    assert argmax(r) == SAMPLE["label"]
 
 
-@pytest.mark.skipif(not LIVE, reason="live Postgres not configured")
-def test_live_unknown_feature_404():
-    r = client.post(INFER_URL, json=feature_payload("no-such-feature"))
-    assert r.status_code == 404
+def test_redis_down_falls_back(store_configured, monkeypatch):
+    def boom(self, key):
+        raise FeatureDBError("connection refused")
+
+    monkeypatch.setattr(featuredb.RedisClient, "get", boom)
+    r = client.post(INFER_URL, json=payload())
+    assert r.status_code == 200
+    assert argmax(r) == SAMPLE["label"]
+
+
+@pytest.mark.skipif(not LIVE, reason="live Redis not configured")
+def test_live_redis_override_and_delete():
+    db = featuredb.RedisClient(
+        os.environ["FEATURE_DB_HOST"],
+        int(os.environ.get("FEATURE_DB_PORT", "6379")),
+        os.environ.get("FEATURE_DB_PASSWORD", ""),
+    )
+    key = os.environ.get("FEATURE_DB_KEY", "features")
+    db.delete(key)
+    baseline = client.post(INFER_URL, json=payload())
+    assert baseline.status_code == 200
+    assert argmax(baseline) == SAMPLE["label"]
+    assert "parameters" not in baseline.json()
+
+    db.set(key, json.dumps([0.0] * 784))
+    try:
+        r = client.post(INFER_URL, json=payload())
+        assert r.status_code == 200
+        assert r.json()["parameters"]["feature_key"] == key
+        assert r.json()["outputs"][0]["data"] != baseline.json()["outputs"][0]["data"]
+    finally:
+        db.delete(key)
